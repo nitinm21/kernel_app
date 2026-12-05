@@ -7,7 +7,7 @@ import "./globals.css";
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Registry Sweep",
+  title: "Registry Search",
   description: "One business name, searched across U.S. state business registries by an agent on Kernel cloud browsers.",
 };
 

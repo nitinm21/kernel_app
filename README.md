@@ -1,6 +1,6 @@
-# Registry Sweep
+# Registry Search
 
-Registry Sweep searches one business name on the official business registry of every U.S. state. An AI agent does each search in its own [Kernel](https://www.kernel.sh) cloud browser, five browsers at a time. A map shows what happened in each state, and every verdict has screenshots behind it.
+Registry Search searches one business name on the official business registry of every U.S. state. An AI agent does each search in its own [Kernel](https://www.kernel.sh) cloud browser, five browsers at a time. A map shows what happened in each state, and every verdict has screenshots behind it.
 
 The project answers one question: can an agent reach the websites it needs? State registries are a real workload for companies that verify businesses. They are also a hard test, because each state runs a different site with different protection.
 

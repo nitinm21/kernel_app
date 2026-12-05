@@ -246,7 +246,7 @@ export default function Console() {
             Nitin Murali
           </a>
           <Icon name="chevron" size={12} className="ml-1.5 shrink-0 text-fg-3" />
-          <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em]">Registry Sweep</h1>
+          <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em]">Registry Search</h1>
         </div>
         <div className="ml-auto flex items-center gap-2">
           {list.length > 0 && (
