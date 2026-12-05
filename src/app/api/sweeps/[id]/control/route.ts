@@ -1,7 +1,9 @@
+import { canRun, denied } from "@/lib/access";
 import { controlRun } from "@/lib/sweeps";
 
 /** Take the browser of a running state, hand it back to the agent, or end the run. */
 export async function POST(request: Request, ctx: RouteContext<"/api/sweeps/[id]/control">) {
+  if (!canRun(request)) return denied();
   const { id } = await ctx.params;
   let body: { abbr?: string; action?: string };
   try {

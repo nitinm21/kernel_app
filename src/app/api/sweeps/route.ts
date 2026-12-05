@@ -1,13 +1,17 @@
 import { connection } from "next/server";
-import { activeSweep, listSweeps, startSweep } from "@/lib/sweeps";
+import { canRun, denied } from "@/lib/access";
+import { selfOrigin } from "@/lib/hosted";
+import { activeSweepId, listSweeps, startSweep } from "@/lib/sweeps";
 import type { BrowserMode } from "@/lib/types";
 
 export async function GET() {
   await connection();
-  return Response.json({ active: activeSweep()?.id ?? null, sweeps: await listSweeps() });
+  const [active, sweeps] = await Promise.all([activeSweepId(), listSweeps()]);
+  return Response.json({ active, sweeps });
 }
 
 export async function POST(request: Request) {
+  if (!canRun(request)) return denied();
   let body: { query?: string; mode?: string; states?: string[]; label?: string };
   try {
     body = await request.json();
@@ -16,7 +20,7 @@ export async function POST(request: Request) {
   }
   const mode: BrowserMode = body.mode === "stealth" ? "stealth" : "direct";
   try {
-    const sweep = await startSweep({ query: body.query ?? "", mode, states: body.states, label: body.label ?? null });
+    const sweep = await startSweep({ query: body.query ?? "", mode, states: body.states, label: body.label ?? null }, selfOrigin(request.url));
     return Response.json(sweep, { status: 201 });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 409 });

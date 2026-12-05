@@ -1,16 +1,32 @@
 import fs from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { emptyRun, runState, type RunControl } from "./agent";
 import { AGENT_MODEL, JUDGE_MODEL } from "./clients";
-import type { BrowserMode, PriorAttempt, Registry, RunResult, Sweep, SweepEvent, SweepMeta } from "./types";
+import { HOSTED, hostedActiveId, hostedCancel, hostedControl, hostedGet, hostedList, hostedRetry, hostedStart } from "./hosted";
+import { DATA_DIR, localFiles } from "./localFiles";
+import {
+  MAX_CONCURRENCY,
+  applyEvent,
+  excludedRun,
+  failedRun,
+  loadRegistries,
+  newId,
+  nextAttempt,
+  runOrder,
+  summarize,
+  type StartOptions,
+  type SweepSummary,
+} from "./sweepShared";
+import type { BrowserMode, Registry, Sweep, SweepMeta } from "./types";
 
-export const DATA_DIR = path.join(process.cwd(), "data");
+// The sweep manager. On your machine a sweep lives in this server's memory and is saved under data/.
+// On Vercel every function below hands over to the hosted engine in ./hosted.ts.
+
+export { DATA_DIR, MAX_CONCURRENCY, loadRegistries, summarize };
+export type { StartOptions, SweepSummary };
+
 const SWEEPS_DIR = path.join(DATA_DIR, "sweeps");
-const REGISTRY_FILE = path.join(process.cwd(), "src", "data", "registries.json");
-
-/** Kernel's free plan allows 5 browsers at once. */
-export const MAX_CONCURRENCY = Number(process.env.SWEEP_CONCURRENCY ?? 5);
 
 interface LiveSweep {
   sweep: Sweep;
@@ -25,29 +41,6 @@ interface LiveSweep {
 const g = globalThis as unknown as { __sweeps?: Map<string, LiveSweep> };
 const live = (g.__sweeps ??= new Map<string, LiveSweep>());
 
-export function loadRegistries(): Registry[] {
-  return JSON.parse(readFileSync(REGISTRY_FILE, "utf8")) as Registry[];
-}
-
-function newId(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-  return `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-/** Spread the states across the map so the fill does not crawl in alphabetical order. */
-function runOrder(regs: Registry[]): Registry[] {
-  const out: Registry[] = [];
-  const pool = [...regs];
-  let i = 0;
-  while (pool.length) {
-    i = (i + 7) % pool.length;
-    out.push(pool.splice(i, 1)[0]);
-  }
-  return out;
-}
-
 async function persist(sweep: Sweep) {
   const dir = path.join(SWEEPS_DIR, sweep.id);
   await fs.mkdir(dir, { recursive: true });
@@ -56,65 +49,15 @@ async function persist(sweep: Sweep) {
   await fs.rename(tmp, path.join(dir, "sweep.json"));
 }
 
-/** Apply agent events to the in-memory sweep so the polling UI sees progress inside a run. */
-function applyEvent(sweep: Sweep, e: SweepEvent) {
-  if (e.type === "run_started") {
-    const run = sweep.runs[e.abbr];
-    run.status = "running";
-    run.startedAt = e.at;
-    run.sessionId = e.sessionId;
-    run.liveViewUrl = e.liveViewUrl;
-  } else if (e.type === "run_step") {
-    const run = sweep.runs[e.abbr];
-    if (!run.steps.some((s) => s.index === e.step.index)) run.steps.push(e.step);
-    run.finalShot = e.step.shot ?? run.finalShot;
-    run.finalUrl = e.step.url;
-  } else if (e.type === "run_waiting") {
-    const run = sweep.runs[e.abbr];
-    run.status = "waiting_human";
-    run.waitingSince = e.at;
-    run.waitReason = e.reason;
-  } else if (e.type === "run_resumed") {
-    const run = sweep.runs[e.abbr];
-    run.status = "running";
-    run.waitingSince = null;
-    run.humanTurns = (run.humanTurns ?? 0) + 1;
-  } else if (e.type === "run_judging") {
-    sweep.runs[e.abbr].status = "judging";
-  } else if (e.type === "run_finished") {
-    sweep.runs[e.abbr] = e.run;
-  }
-}
-
-function excludedRun(reg: Registry, query: string, mode: BrowserMode): RunResult {
-  const run = emptyRun(reg, query, mode);
-  run.status = "done";
-  run.outcome = "excluded";
-  run.excludedReason = reg.terms_quote ?? "The registry's terms of use forbid automated access.";
-  run.startedAt = run.endedAt = Date.now();
-  return run;
-}
-
-function failedRun(reg: Registry, query: string, mode: BrowserMode, message: string, base?: Partial<RunResult>): RunResult {
-  const run = { ...emptyRun(reg, query, mode), ...base };
-  run.status = "done";
-  run.outcome = "error";
-  run.error = message.slice(0, 400);
-  run.endedAt = Date.now();
-  return run;
-}
-
-export interface StartOptions {
-  query: string;
-  mode: BrowserMode;
-  states?: string[];
-  label?: string | null;
-  concurrency?: number;
-}
-
-export function activeSweep(): Sweep | null {
+function activeSweep(): Sweep | null {
   for (const l of live.values()) if (l.sweep.status === "running") return l.sweep;
   return null;
+}
+
+/** The id of the sweep that has browsers at work, if any. */
+export async function activeSweepId(): Promise<string | null> {
+  if (HOSTED) return hostedActiveId();
+  return activeSweep()?.id ?? null;
 }
 
 function busyCount(): number {
@@ -123,7 +66,9 @@ function busyCount(): number {
   return n;
 }
 
-export async function startSweep(opts: StartOptions): Promise<Sweep> {
+/** `origin` is the app's own address. The hosted engine calls itself there to start workers. */
+export async function startSweep(opts: StartOptions, origin: string): Promise<Sweep> {
+  if (HOSTED) return hostedStart(opts, origin);
   const running = activeSweep();
   if (running) throw new Error(`A sweep for "${running.query}" is still running. Wait for it to finish or stop it.`);
   if (busyCount() > 0) throw new Error("Retries are still running. Wait for them to finish.");
@@ -171,8 +116,8 @@ export async function startSweep(opts: StartOptions): Promise<Sweep> {
           registry: reg,
           query,
           mode: opts.mode,
-          dir: path.join(DATA_DIR, relDir),
           relDir,
+          ...localFiles(relDir),
           emit: (e) => applyEvent(sweep, e),
           signal: entry.abort.signal,
           control,
@@ -204,7 +149,8 @@ export async function startSweep(opts: StartOptions): Promise<Sweep> {
   return sweep;
 }
 
-export function cancelSweep(id: string): boolean {
+export async function cancelSweep(id: string): Promise<boolean> {
+  if (HOSTED) return hostedCancel(id);
   const entry = live.get(id);
   if (!entry || entry.sweep.status !== "running") return false;
   entry.abort.abort();
@@ -232,7 +178,8 @@ async function entryFor(id: string): Promise<LiveSweep | null> {
   return entry;
 }
 
-export async function getSweep(id: string): Promise<Sweep | null> {
+export async function getSweep(id: string, origin: string): Promise<Sweep | null> {
+  if (HOSTED) return hostedGet(id, origin);
   return (await entryFor(id))?.sweep ?? null;
 }
 
@@ -244,8 +191,10 @@ export async function retryStates(
   id: string,
   abbrs: string[],
   mode: BrowserMode,
-  assist = false,
+  assist: boolean,
+  origin: string,
 ): Promise<{ started: string[]; skipped: string[] }> {
+  if (HOSTED) return hostedRetry(id, abbrs, mode, assist, origin);
   const entry = await entryFor(id);
   if (!entry) throw new Error("No sweep with that id.");
   const sweep = entry.sweep;
@@ -266,21 +215,7 @@ export async function retryStates(
       continue;
     }
     // Mark as queued at once so the UI shows the pending retry.
-    const prior: PriorAttempt = {
-      attempt: run.attempt,
-      mode: run.mode,
-      outcome: run.outcome,
-      finalShot: run.finalShot,
-      browserSeconds: run.browserSeconds,
-      startedAt: run.startedAt,
-      endedAt: run.endedAt,
-      vendors: run.signals.vendors,
-      steps: run.steps.length,
-    };
-    const next = emptyRun(reg, sweep.query, mode);
-    next.attempt = run.attempt + 1;
-    next.previous = [...run.previous, prior];
-    next.assisted = assist;
+    const next = nextAttempt(reg, run, sweep.query, mode, assist);
     sweep.runs[abbr] = next;
     entry.busy.add(abbr);
     queue.push(reg);
@@ -300,8 +235,8 @@ export async function retryStates(
           registry: reg,
           query: sweep.query,
           mode,
-          dir: path.join(DATA_DIR, relDir),
           relDir,
+          ...localFiles(relDir),
           emit: (e) => applyEvent(sweep, e),
           attempt: pending.attempt,
           previous: pending.previous,
@@ -331,6 +266,7 @@ export async function retryStates(
  *   end       stop the run where it is; the judge reads the page as the person left it
  */
 export async function controlRun(id: string, abbr: string, action: "take" | "handback" | "end"): Promise<{ ok: boolean; reason?: string }> {
+  if (HOSTED) return hostedControl(id, abbr, action);
   const entry = await entryFor(id);
   const key = abbr.toUpperCase();
   const control = entry?.controls.get(key);
@@ -347,43 +283,13 @@ export async function controlRun(id: string, abbr: string, action: "take" | "han
   return { ok: true };
 }
 
-export interface SweepSummary extends SweepMeta {
-  total: number;
-  counts: Record<string, number>;
-  browserSeconds: number;
-}
-
-export function summarize(sweep: Sweep): SweepSummary {
-  const counts: Record<string, number> = {};
-  let browserSeconds = 0;
-  const runs: RunResult[] = Object.values(sweep.runs);
-  for (const r of runs) {
-    if (r.outcome) counts[r.outcome] = (counts[r.outcome] ?? 0) + 1;
-    browserSeconds += r.browserSeconds + r.previous.reduce((n, p) => n + p.browserSeconds, 0);
-  }
-  return {
-    id: sweep.id,
-    query: sweep.query,
-    mode: sweep.mode,
-    label: sweep.label,
-    createdAt: sweep.createdAt,
-    endedAt: sweep.endedAt,
-    status: sweep.status,
-    concurrency: sweep.concurrency,
-    agentModel: sweep.agentModel,
-    judgeModel: sweep.judgeModel,
-    total: runs.length,
-    counts,
-    browserSeconds,
-  };
-}
-
 export async function listSweeps(): Promise<SweepSummary[]> {
+  if (HOSTED) return hostedList();
   if (!existsSync(SWEEPS_DIR)) return [];
   const out: SweepSummary[] = [];
   for (const id of await fs.readdir(SWEEPS_DIR)) {
     if (id.startsWith("cli-")) continue;
-    const sweep = await getSweep(id);
+    const sweep = (await entryFor(id))?.sweep;
     if (sweep) out.push(summarize(sweep));
   }
   return out.sort((a, b) => b.createdAt - a.createdAt);

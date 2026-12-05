@@ -1,5 +1,3 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { AGENT_MODEL, kernel, openai } from "./clients";
 import { judgeRun } from "./judge";
 import { buildStepCode, inferVendors, type Observation, type PageAction } from "./pageTools";
@@ -198,10 +196,14 @@ export interface RunOptions {
   registry: Registry;
   query: string;
   mode: BrowserMode;
-  /** Directory for evidence files of this run. */
-  dir: string;
   /** Path prefix stored in results, relative to the data root. */
   relDir: string;
+  /** Store one screenshot. `rel` is the path that the results keep. */
+  saveShot: (rel: string, jpeg: Buffer) => Promise<void>;
+  /** Called once with the finished run, for example to write it to disk. */
+  onDone?: (run: RunResult) => Promise<void>;
+  /** Epoch ms by which the run must be finished. A hosted function has a fixed lifetime. */
+  deadlineAt?: number;
   emit?: (e: SweepEvent) => void;
   signal?: AbortSignal;
   attempt?: number;
@@ -221,6 +223,10 @@ export interface RunControl {
 
 /** A person who walks away must not hold a paid browser forever. */
 const HUMAN_TURN_LIMIT_MS = 6 * 60_000;
+/** With a deadline, keep this much time for the agent to finish after the person hands back. */
+const AFTER_HUMAN_RESERVE_MS = 70_000;
+/** With a deadline, stop taking new steps this long before it, so the evidence and the judge still fit. */
+const WRAP_UP_MS = 60_000;
 
 export function emptyRun(registry: Registry, query: string, mode: BrowserMode): RunResult {
   return {
@@ -284,8 +290,9 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
   run.assisted = !!opts.assist;
   run.humanTurns = 0;
   run.humanSeconds = 0;
-  await fs.mkdir(opts.dir, { recursive: true });
   const control = opts.control;
+  /** How long a person can hold the browser if a turn starts now. */
+  const humanLimitMs = () => (opts.deadlineAt ? Math.min(HUMAN_TURN_LIMIT_MS, opts.deadlineAt - Date.now() - AFTER_HUMAN_RESERVE_MS) : HUMAN_TURN_LIMIT_MS);
 
   const k = kernel();
   let sessionId: string | null = null;
@@ -320,8 +327,8 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
     let shot: string | null = null;
     if (obs.shot) {
       const file = `step-${String(index).padStart(2, "0")}.jpg`;
-      await fs.writeFile(path.join(opts.dir, file), Buffer.from(obs.shot, "base64"));
       shot = `${opts.relDir}/${file}`;
+      await opts.saveShot(shot, Buffer.from(obs.shot, "base64"));
       lastShot = obs.shot;
       run.finalShot = shot;
     }
@@ -362,10 +369,11 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
     const humanTurn = async (reason: string): Promise<"resume" | "end"> => {
       if (control) control.takeoverRequested = false;
       const began = Date.now();
+      const limit = humanLimitMs();
       run.status = "waiting_human";
-      emit?.({ type: "run_waiting", at: began, abbr: registry.abbr, reason });
+      emit?.({ type: "run_waiting", at: began, abbr: registry.abbr, reason, limitSeconds: Math.round(limit / 1000) });
       const how = await new Promise<"resume" | "end">((resolve) => {
-        const timer = setTimeout(() => resolve("end"), HUMAN_TURN_LIMIT_MS);
+        const timer = setTimeout(() => resolve("end"), limit);
         opts.signal?.addEventListener("abort", () => resolve("end"), { once: true });
         if (control) {
           control.release = (h) => {
@@ -397,9 +405,16 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
 
     let final: Decision | null = null;
     let endedByPerson = false;
+    let outOfTime = false;
     let budget = MAX_STEPS;
     for (let i = 1; budget > 0; i++, budget--) {
       if (opts.signal?.aborted) throw new Error("canceled");
+      if (opts.deadlineAt && Date.now() > opts.deadlineAt - WRAP_UP_MS) {
+        outOfTime = true;
+        break;
+      }
+      // Too little time is left for a useful turn, so the request is dropped.
+      if (control?.takeoverRequested && humanLimitMs() < 30_000) control.takeoverRequested = false;
       if (control?.takeoverRequested) {
         const how = await humanTurn("You asked for the browser.");
         if (how === "end") {
@@ -436,7 +451,7 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
       if (d.action === "finish") {
         const wall = d.outcome === "captcha" || d.outcome === "blocked" || d.outcome === "login_required";
         // In an assisted run the wall is the person's cue. Two turns at most, so a wall that never clears still ends.
-        if (opts.assist && wall && (run.humanTurns ?? 0) < 2) {
+        if (opts.assist && wall && (run.humanTurns ?? 0) < 2 && humanLimitMs() >= 30_000) {
           const how = await humanTurn(d.note ?? "The site asks for a person.");
           if (how === "resume") {
             budget = Math.max(budget, 8);
@@ -479,7 +494,13 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
     }
 
     run.agentOutcome = final?.outcome ?? "gave_up";
-    run.agentNote = final?.note ?? (final ? null : endedByPerson ? "The person ended the run before the agent finished." : `Stopped after ${MAX_STEPS} steps without finishing.`);
+    run.agentNote = final?.note ?? (final
+        ? null
+        : endedByPerson
+          ? "The person ended the run before the agent finished."
+          : outOfTime
+            ? "Stopped because the hosted run reached its time limit."
+            : `Stopped after ${MAX_STEPS} steps without finishing.`);
     run.matches = (final?.matches ?? []).slice(0, 5);
 
     // Judge the final page with the Decisions API.
@@ -533,7 +554,7 @@ export async function runState(opts: RunOptions): Promise<RunResult> {
     run.liveViewUrl = null;
     run.status = "done";
     run.endedAt = Date.now();
-    await fs.writeFile(path.join(opts.dir, "run.json"), JSON.stringify(run, null, 2));
+    await opts.onDone?.(run).catch(() => {});
     emit?.({ type: "run_finished", at: Date.now(), abbr: registry.abbr, run });
   }
   return run;

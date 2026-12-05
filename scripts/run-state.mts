@@ -2,6 +2,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { runState } from '../src/lib/agent';
+import { localFiles } from '../src/lib/localFiles';
 import type { Registry, BrowserMode } from '../src/lib/types';
 
 const [abbr = 'FL', query = 'Walmart', mode = 'direct', urlArg] = process.argv.slice(2);
@@ -16,7 +17,7 @@ const id = `cli-${Date.now()}`;
 const relDir = `sweeps/${id}/${abbr}`;
 const run = await runState({
   registry: reg, query, mode: mode as BrowserMode,
-  dir: path.join(process.cwd(), 'data', relDir), relDir,
+  relDir, ...localFiles(relDir),
   emit: (e) => {
     if (e.type === 'run_started') console.log('live view:', e.liveViewUrl);
     if (e.type === 'run_step') console.log(`  [${e.step.index}] ${e.step.action}  (${e.step.ms}ms)${e.step.error ? '  ERR ' + e.step.error : ''}\n      ${e.step.thought}\n      -> ${e.step.url}  navs=${e.step.navs.map((n) => n.status).join(',')}`);

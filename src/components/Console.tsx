@@ -1,12 +1,13 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { SweepSummary } from "@/lib/sweeps";
+import type { Session } from "@/lib/access";
+import { api } from "@/lib/client";
+import type { SweepSummary } from "@/lib/sweepShared";
 import type { BrowserMode, Registry, Sweep } from "@/lib/types";
-import { PAINT, PAINT_ORDER, fmtSeconds, fmtUsd, isLive, sweepAt, timelineEnd, totalsOf, type Paint, type Totals } from "@/lib/ui";
+import { PAINT, PAINT_ORDER, PORTFOLIO_URL, fmtSeconds, fmtUsd, isLive, sweepAt, timelineEnd, totalsOf, type Paint, type Totals } from "@/lib/ui";
 import { Dot, EASE_OUT, Icon, Segmented, Ticker } from "./kit";
 import SidePanel from "./SidePanel";
 import StatePanel from "./StatePanel";
@@ -30,9 +31,10 @@ export default function Console() {
   const [now, setNow] = useState(0);
   const [replay, setReplay] = useState<{ t: number; playing: boolean; speed: number } | null>(null);
   const [zoom, setZoom] = useState<{ src: string; caption: string } | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
 
   const loadSweep = useCallback(async (id: string) => {
-    const res = await fetch(`/api/sweeps/${id}`, { cache: "no-store" });
+    const res = await api(`/api/sweeps/${id}`, { cache: "no-store" });
     if (!res.ok) return null;
     const s = (await res.json()) as Sweep;
     setSweep(s);
@@ -41,7 +43,7 @@ export default function Console() {
   }, []);
 
   const loadList = useCallback(async () => {
-    const res = await fetch("/api/sweeps", { cache: "no-store" });
+    const res = await api("/api/sweeps", { cache: "no-store" });
     if (!res.ok) return null;
     const body = (await res.json()) as { active: string | null; sweeps: SweepSummary[] };
     setList(body.sweeps);
@@ -52,9 +54,13 @@ export default function Console() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [regs, body] = await Promise.all([fetch("/api/registries").then((r) => r.json() as Promise<Registry[]>), loadList()]);
+      const [regs, body] = await Promise.all([api("/api/registries").then((r) => r.json() as Promise<Registry[]>), loadList()]);
       if (!alive) return;
       setRegistries(regs);
+      void api("/api/session")
+        .then((r) => (r.ok ? (r.json() as Promise<Session>) : null))
+        .then((v) => alive && v && setSession(v))
+        .catch(() => {});
       const wanted = new URLSearchParams(window.location.search).get("sweep");
       const id = wanted ?? body?.active ?? body?.sweeps[0]?.id;
       if (id) {
@@ -151,7 +157,7 @@ export default function Console() {
   async function start() {
     setStarting(true);
     try {
-      const res = await fetch("/api/sweeps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, mode }) });
+      const res = await api("/api/sweeps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, mode }) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? "The sweep did not start.");
       setReplay(null);
@@ -169,13 +175,13 @@ export default function Console() {
   }
 
   async function stop() {
-    if (sweep) await fetch(`/api/sweeps/${sweep.id}`, { method: "DELETE" });
+    if (sweep) await api(`/api/sweeps/${sweep.id}`, { method: "DELETE" });
   }
 
   async function retry(states: string[], retryMode: BrowserMode, assist = false) {
     if (!sweep) return false;
     setReplay(null);
-    const res = await fetch(`/api/sweeps/${sweep.id}/retry`, {
+    const res = await api(`/api/sweeps/${sweep.id}/retry`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ states, mode: retryMode, assist }),
@@ -195,7 +201,7 @@ export default function Console() {
 
   async function control(abbr: string, action: "take" | "handback" | "end") {
     if (!sweep) return;
-    const res = await fetch(`/api/sweeps/${sweep.id}/control`, {
+    const res = await api(`/api/sweeps/${sweep.id}/control`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ abbr, action }),
@@ -220,25 +226,28 @@ export default function Console() {
   }
 
   const running = sweep?.status === "running";
-  const canRetry = !!sweep && !replay && !Object.values(sweep.runs).some(isLive) && !running;
+  // On the hosted app, a visitor without an invite link can look at and replay sweeps but not start browsers.
+  const viewOnly = !!session && !session.canRun;
+  const canRetry = !!sweep && !replay && !Object.values(sweep.runs).some(isLive) && !running && !viewOnly;
   const selectedRun = selected && view ? view.runs[selected] : undefined;
   const stageRegistry = stage ? registryOf.get(stage) : undefined;
 
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh">
       <header className="flex h-[52px] shrink-0 items-center gap-4 border-b border-line bg-surface px-4">
-        <div className="flex items-center gap-2.5">
-          <h1 className="text-[14px] font-semibold tracking-[-0.01em]">Registry Sweep</h1>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <a
+            href={PORTFOLIO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Nitin Murali, portfolio (opens in a new tab)"
+            className="-mx-1.5 shrink-0 rounded-md px-1.5 py-1 text-[14px] font-medium text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-fg"
+          >
+            Nitin Murali
+          </a>
+          <Icon name="chevron" size={12} className="ml-1.5 shrink-0 text-fg-3" />
+          <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em]">Registry Sweep</h1>
         </div>
-        <nav className="flex h-full items-stretch gap-1 text-[13px]" aria-label="Views">
-          <span className="relative flex items-center px-2 font-medium">
-            Map
-            <span className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-fg" />
-          </span>
-          <Link href={sweep ? `/report?sweep=${sweep.id}` : "/report"} className="flex items-center px-2 text-fg-2 transition-colors duration-150 hover:text-fg">
-            Report
-          </Link>
-        </nav>
         <div className="ml-auto flex items-center gap-2">
           {list.length > 0 && (
             <label className="relative hidden items-center sm:flex">
@@ -266,7 +275,7 @@ export default function Console() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!running && !busy) void start();
+              if (!running && !busy && !viewOnly) void start();
             }}
             className="flex flex-wrap items-center gap-2.5 px-5 pt-4"
           >
@@ -292,19 +301,30 @@ export default function Console() {
                 { value: "stealth", label: "Stealth", title: "Kernel stealth mode: managed proxy and CAPTCHA solver" },
               ]}
             />
-            {running ? (
+            {running && !viewOnly ? (
               <button type="button" onClick={() => void stop()} className="btn btn-secondary btn-lg">
                 <Icon name="stop" size={12} />
                 Stop
               </button>
             ) : (
-              <button type="submit" disabled={starting || busy || !query.trim()} className="btn btn-primary btn-lg">
+              <button
+                type="submit"
+                disabled={starting || busy || !query.trim() || viewOnly}
+                title={viewOnly ? "Live searches on this hosted demo need an invite link" : undefined}
+                className="btn btn-primary btn-lg"
+              >
                 {starting ? <span className="spinner" /> : null}
                 Search {searchable} registries
                 <kbd className="ml-1 rounded bg-white/15 px-1 text-[11px] font-medium">↵</kbd>
               </button>
             )}
           </form>
+          {viewOnly && (
+            <p className="px-5 pt-2 text-[12.5px] text-fg-2">
+              You are looking at stored sweeps of the real registries. Select a state for its evidence, or press Replay. Live searches and browser takeover need an
+              invite link, because each one uses paid browser time.
+            </p>
+          )}
 
           <div className="relative min-h-[300px] flex-1 px-3 py-2">
             <UsMap sweep={view} abbrs={abbrs} excluded={excluded} selected={selected} filter={filter} onSelect={setSelected} />
@@ -348,7 +368,7 @@ export default function Console() {
                   canRetry={canRetry}
                   onRetry={(m) => void retry([selected], m)}
                   onTakeOver={() => void takeOver(selected)}
-                  onOpenStage={() => setStage(selected)}
+                  onOpenStage={() => !viewOnly && setStage(selected)}
                   onClose={() => setSelected(null)}
                   onZoom={(src, caption) => setZoom({ src, caption })}
                 />
@@ -362,7 +382,7 @@ export default function Console() {
                 exit={{ opacity: 0, transition: { duration: 0.1 } }}
                 transition={{ duration: 0.22, ease: EASE_OUT }}
               >
-                <SidePanel sweep={view} replaying={!!replay} onSelect={setSelected} onOpenStage={setStage} onRetryStopped={(a) => void retry(a, "stealth")} canRetry={canRetry} />
+                <SidePanel sweep={view} replaying={!!replay} onSelect={setSelected} onOpenStage={viewOnly ? setSelected : setStage} onRetryStopped={(a) => void retry(a, "stealth")} canRetry={canRetry} />
               </motion.div>
             )}
           </AnimatePresence>

@@ -3,6 +3,9 @@ import { HEADFUL_USD_PER_SECOND, type Outcome, type RunResult, type Sweep } from
 /** What the map shows for a state: an outcome, or a progress state. */
 export type Paint = Outcome | "queued" | "running" | "waiting_human" | "not_run";
 
+/** Where the owner name in the header links. */
+export const PORTFOLIO_URL = "https://github.com/nitinm21";
+
 export const PAINT_ORDER: Paint[] = [
   "found",
   "no_match",

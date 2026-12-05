@@ -59,7 +59,6 @@ A full sweep takes about 3 minutes. It uses about 13 minutes of Kernel browser t
 2. Select a state to see its evidence: the screenshots, the steps the agent took, the judge's probabilities, and the rules the registry publishes.
 3. Select **Retry all with stealth** to run the stopped states again with Kernel stealth mode. A ring on the map marks each state that the retry reached.
 4. Select **Replay** to play a finished sweep again without any browser cost. Use this for screen recordings.
-5. Select **Report** for the totals, the causes, and a table of every registry.
 
 ### Take over a browser
 
@@ -72,7 +71,43 @@ Some registries ask for a person. You can take the live browser, do what the sit
 
 You can also take a browser while the agent works. Open any live browser tile and select **Take control**. The agent pauses after its current step.
 
-A pink dot on the map marks each state that a person helped to reach. If you hold a browser for 6 minutes, the run ends by itself, so a forgotten browser does not use your credit.
+A pink dot on the map marks each state that a person helped to reach. If you hold a browser for 6 minutes, the run ends by itself, so a forgotten browser does not use your credit. On the hosted app the limit is shorter, and the takeover screen shows it.
+
+## Host it on Vercel
+
+The same code runs on Vercel with a different engine underneath. On your machine, one server process holds the sweep in memory and writes evidence to `data/`. A Vercel function has no lasting memory or disk, and it stops after 300 seconds. So the hosted engine in `src/lib/hosted.ts` works in this way:
+
+- The sweep, its queue, and its screenshots live in an Upstash Redis store.
+- Each state is searched by its own function call to `/api/work`. When the call finishes a state, it starts the call for the next state. Five calls run at a time, one for each Kernel browser slot.
+- A takeover or a stop is a key in the store. The function that drives the browser reads it once a second.
+
+To set it up:
+
+1. Link the project and add a Redis store. The command also adds the store keys to the project:
+
+   ```bash
+   vercel link
+   vercel integration add upstash/upstash-kv --plan free
+   ```
+
+2. Add `KERNEL_API_KEY`, `OPENAI_API_KEY`, and `ACCESS_CODE` to the production environment with `vercel env add`.
+3. Push to the connected GitHub repository, or run `vercel deploy --prod`.
+
+Each live search spends your Kernel and OpenAI credit, and a takeover gives the visitor a real remote browser. The hosted app has two guards for this:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `ACCESS_CODE` | not set | If you set it, only a visitor who opens the invite link `https://your-app/?k=<code>` can run searches and take over browsers. Every other visitor can look at and replay the stored sweeps. If you do not set it, anyone can run searches |
+| `DAILY_RUN_LIMIT` | 120 | The most state searches that the app starts in one day (UTC). A full sweep is 39 |
+| `SWEEP_TTL_DAYS` | 3 | A sweep that a visitor starts is deleted after this many days |
+
+A sweep that you publish does not expire, and the hosted app shows it first. Publish a finished sweep from your machine with this command, where `.env.local` comes from `vercel env pull .env.local`:
+
+```bash
+node --env-file=.env.local --import tsx scripts/publish-sweep.mts <sweep-id>
+```
+
+Add `--remove` before the id to delete a published sweep. To try the hosted engine on your machine, start the app with `SWEEP_STORE=redis` set.
 
 ## How it works
 
@@ -84,7 +119,9 @@ A pink dot on the map marks each state that a person helped to reach. If you hol
 | Judge | `src/lib/judge.ts` | Sends the final screenshot and the page facts to the OpenAI Decisions API, which returns probabilities for each outcome |
 | Verdict rule | `src/lib/verdict.ts` | Combines the agent's report with the judge's probabilities |
 | Sweep manager | `src/lib/sweeps.ts` | Runs five states at a time, stores results under `data/sweeps`, and handles retries and takeovers |
-| Interface | `src/components` | The map, the state panel, the live browser tiles, the takeover screen, and the report |
+| Hosted engine | `src/lib/hosted.ts` | Does the same work on Vercel, with Redis for storage and one function call per state |
+| Access rule | `src/lib/access.ts` | Decides who can start browsers on the hosted app |
+| Interface | `src/components` | The map, the state panel, the live browser tiles, and the takeover screen |
 
 The agent follows the pattern Kernel recommends: Playwright execution with element references from an accessibility snapshot. No Playwright or Chromium runs on your machine.
 
@@ -112,7 +149,8 @@ Each step also records what the page hides. The tool notes the status of every m
 
 ## Limits
 
-- The app stores sweeps on the local disk and runs sweeps inside the server process. Run it on your own machine. A hosted version needs durable storage and a job runner.
+- On Vercel's Hobby plan a function stops after 300 seconds. One state search fits in that time, and a person can hold a hosted browser for about 2 to 3 minutes per turn.
+- The hosted app runs one sweep at a time, because the Kernel free plan allows 5 browsers.
 - The judge sees only the final page. A page that looks normal and hides a failure can mislead it, which is why the verdict rule also uses the agent's report.
 - Nebraska's listed search page was due to retire on December 3, 2026.
 

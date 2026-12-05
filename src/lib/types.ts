@@ -130,6 +130,8 @@ export interface RunResult {
   /** Set while the run waits for the person. */
   waitingSince?: number | null;
   waitReason?: string | null;
+  /** How long the person can hold the browser in this turn before the run ends by itself. */
+  waitLimitSeconds?: number;
   /** 1 for the first try. A retry (for example with a stealth browser) increments it. */
   attempt: number;
   /** Earlier attempts for this state in the same sweep, oldest first. */
@@ -159,6 +161,8 @@ export interface SweepMeta {
   concurrency: number;
   agentModel: string;
   judgeModel: string;
+  /** Hosted store only: a published sweep that never expires. */
+  pinned?: boolean;
 }
 
 export interface Sweep extends SweepMeta {
@@ -170,7 +174,7 @@ export type SweepEvent =
   | { type: "sweep_started"; at: number; sweep: SweepMeta }
   | { type: "run_started"; at: number; abbr: string; sessionId: string; liveViewUrl: string | null }
   | { type: "run_step"; at: number; abbr: string; step: StepRecord }
-  | { type: "run_waiting"; at: number; abbr: string; reason: string }
+  | { type: "run_waiting"; at: number; abbr: string; reason: string; limitSeconds: number }
   | { type: "run_resumed"; at: number; abbr: string }
   | { type: "run_judging"; at: number; abbr: string }
   | { type: "run_finished"; at: number; abbr: string; run: RunResult }
