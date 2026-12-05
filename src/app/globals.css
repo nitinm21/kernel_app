@@ -1,0 +1,375 @@
+@import "tailwindcss";
+
+/*
+  A quiet, neutral interface in the manner of Linear and Stripe: white surfaces, hairline borders,
+  one indigo accent, and motion that answers what the person did.
+  Outcome colors live in src/lib/ui.ts so the map, the legend, and the tables always agree.
+*/
+:root {
+  --bg: #fbfbfc;
+  --surface: #ffffff;
+  --subtle: #f6f6f8;
+  --hover: #f0f0f3;
+  --line: #ebebef;
+  --line-strong: #dcdce3;
+  --fg: #1b1b20;
+  --fg-2: #5d5e6c;
+  --fg-3: #8f909d;
+  --accent: #5b5bd6;
+  --accent-hover: #4d4dc4;
+  --accent-soft: #efeffd;
+  --accent-ring: rgba(91, 91, 214, 0.28);
+  --danger: #d93d42;
+  --land: #ececf1;
+
+  --shadow-xs: 0 1px 2px rgba(18, 18, 40, 0.05);
+  --shadow-sm: 0 1px 2px rgba(18, 18, 40, 0.06), 0 0 0 1px rgba(18, 18, 40, 0.05);
+  --shadow-pop: 0 10px 30px -8px rgba(18, 18, 40, 0.18), 0 2px 6px rgba(18, 18, 40, 0.06), 0 0 0 1px rgba(18, 18, 40, 0.06);
+  --shadow-dialog: 0 32px 80px -16px rgba(18, 18, 40, 0.35), 0 0 0 1px rgba(18, 18, 40, 0.08);
+
+  /* Strong curves. The built-in CSS easings are too soft to read as intentional. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-land: var(--land);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: -0.006em;
+  font-feature-settings: "cv11", "ss01", "calt";
+  -webkit-font-smoothing: antialiased;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* ---- Buttons ---- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-lg {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
+  border-radius: 8px;
+}
+
+.btn-primary {
+  background: var(--fg);
+  color: #fff;
+  box-shadow:
+    var(--shadow-xs),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: #fff;
+  box-shadow:
+    0 1px 2px rgba(60, 60, 180, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn-secondary {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-ghost {
+  color: var(--fg-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    background: #2e2e36;
+  }
+  .btn-accent:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--subtle);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .row:hover {
+    background: var(--subtle);
+  }
+  .row:hover .row-chevron {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  .state-shape:hover {
+    filter: brightness(0.94);
+  }
+}
+
+.row {
+  transition: background-color 120ms ease;
+}
+
+.row-chevron {
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms var(--ease-out);
+}
+
+/* ---- Inputs ---- */
+
+.field {
+  height: 38px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 140ms ease;
+}
+
+.field:focus-within {
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 4px var(--accent-ring);
+}
+
+.field input {
+  outline: none;
+}
+
+/* ---- Map ---- */
+
+.state-shape {
+  stroke: #ffffff;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    fill 320ms ease,
+    opacity 200ms ease,
+    filter 140ms ease;
+  outline: none;
+}
+
+.state-shape.is-dim {
+  opacity: 0.2;
+}
+
+.state-shape:focus-visible {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.state-label {
+  font-family: var(--font-inter), sans-serif;
+  font-weight: 600;
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  text-anchor: middle;
+  dominant-baseline: central;
+  transition:
+    opacity 200ms ease,
+    fill 320ms ease;
+}
+
+.state-outline {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* One load moment: the country assembles west to east. */
+@keyframes state-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.map-intro .state-shape,
+.map-intro .state-label {
+  animation: state-in 520ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* A browser is on this registry now. */
+@keyframes searching {
+  0%,
+  100% {
+    fill-opacity: 1;
+  }
+  50% {
+    fill-opacity: 0.42;
+  }
+}
+
+.state-shape.is-running {
+  animation: searching 1.4s ease-in-out infinite;
+}
+
+/* The agent is paused and waits for the person. */
+.state-shape.is-waiting {
+  animation: searching 0.9s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse-dot 1.4s var(--ease-out) infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.6px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.6s linear infinite;
+  display: inline-block;
+  flex: none;
+}
+
+/* Shimmer for a tile whose browser is still starting. */
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.shimmer {
+  background: linear-gradient(100deg, #f1f1f5 40%, #fafafc 50%, #f1f1f5 60%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s linear infinite;
+}
+
+/* Draw the check mark when a takeover ends well. */
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.draw-check {
+  stroke-dasharray: 30;
+  stroke-dashoffset: 30;
+  animation: draw 420ms 120ms var(--ease-out) forwards;
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: #d5d5dc transparent;
+}
+
+input[type="range"].replay {
+  accent-color: var(--fg);
+  height: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-shape.is-running,
+  .state-shape.is-waiting,
+  .map-intro .state-shape,
+  .map-intro .state-label,
+  .shimmer,
+  .pulse-dot,
+  .draw-check {
+    animation: none;
+  }
+  .draw-check {
+    stroke-dashoffset: 0;
+  }
+  .state-shape,
+  .btn {
+    transition: none;
+  }
+}
